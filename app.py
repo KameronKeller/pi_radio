@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, redirect, url_for
 import subprocess
 import json
 import sqlite3
@@ -7,6 +7,10 @@ import sqlite3
 app = Flask(__name__)
 current_process = None
 current_url = None
+current_station_name = None
+current_error = None
+is_paused = False
+
 
 def init_db():
     conn = sqlite3.connect('radio_stations.db')
@@ -15,6 +19,48 @@ def init_db():
                  (id INTEGER PRIMARY KEY, url TEXT, station_name TEXT)''')
     conn.commit()
     conn.close()
+
+
+def check_player_alive():
+    """Check if the player process is still running. Clean up if it died."""
+    global current_process, current_url, current_station_name, is_paused
+    if current_process is not None:
+        poll_result = current_process.poll()
+        if poll_result is not None:
+            # Process has terminated
+            current_process = None
+            current_url = None
+            current_station_name = None
+            is_paused = False
+            return False
+        return True
+    return False
+
+
+def get_player_state():
+    """Get current player state for template rendering."""
+    global current_error
+    playing = check_player_alive()
+    state = {
+        'is_playing': playing,
+        'is_paused': is_paused if playing else False,
+        'current_url': current_url if playing else None,
+        'station_name': current_station_name if playing else None,
+        'error': current_error
+    }
+    # Clear error after reading it
+    current_error = None
+    return state
+
+
+def get_stations():
+    """Fetch all saved stations from the database."""
+    conn = sqlite3.connect('radio_stations.db')
+    c = conn.cursor()
+    c.execute("SELECT id, url, station_name FROM stations ORDER BY id DESC")
+    stations = c.fetchall()
+    conn.close()
+    return stations
 
 def fetch_metadata(url):
     try:
@@ -53,64 +99,106 @@ def save_station(url, station_name):
         conn.commit()
     conn.close()
 
+
+def stop_player():
+    """Stop the current player process. Internal function, doesn't redirect."""
+    global current_process, current_url, current_station_name, is_paused
+    if current_process:
+        try:
+            current_process.stdin.write(b'q')
+            current_process.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass  # Process already dead
+        try:
+            current_process.terminate()
+        except OSError:
+            pass
+        current_process = None
+        current_url = None
+        current_station_name = None
+        is_paused = False
+
+
 @app.route('/')
 def index():
-    return render_template('index.html')
+    state = get_player_state()
+    stations = get_stations()
+    return render_template('index.html',
+                           is_playing=state['is_playing'],
+                           is_paused=state['is_paused'],
+                           current_url=state['current_url'],
+                           station_name=state['station_name'],
+                           error=state['error'],
+                           stations=stations)
+
 
 @app.route('/play', methods=['POST'])
 def play():
-    global current_process, current_url
-    url = request.form['url']
-    stop()
-    current_url = url
-    metadata = fetch_metadata(url)
-    station_name = metadata.get('station_name', 'Unknown')
-    save_station(url, station_name)
-    current_process = subprocess.Popen(['omxplayer', url], stdin=subprocess.PIPE)
-    return "", 204
+    global current_process, current_url, current_station_name, current_error, is_paused
+    url = request.form.get('url', '').strip()
+    
+    if not url:
+        current_error = "Please enter a stream URL"
+        return redirect(url_for('index'))
+    
+    # Stop any existing stream first
+    stop_player()
+    
+    try:
+        # Fetch metadata to get station name
+        metadata = fetch_metadata(url)
+        station_name = metadata.get('station_name', 'Unknown')
+        
+        # Save station to database
+        save_station(url, station_name)
+        
+        # Start the player
+        current_process = subprocess.Popen(
+            ['omxplayer', url],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL
+        )
+        current_url = url
+        current_station_name = station_name
+        is_paused = False
+        
+    except FileNotFoundError:
+        current_error = "omxplayer not found. Is it installed?"
+    except Exception as e:
+        current_error = f"Failed to start stream: {str(e)}"
+    
+    return redirect(url_for('index'))
+
 
 @app.route('/pause', methods=['POST'])
 def pause():
-    if current_process:
-        current_process.stdin.write(b'p')
-        current_process.stdin.flush()
-    return "", 204
+    global current_error, is_paused
+    if check_player_alive() and current_process:
+        try:
+            current_process.stdin.write(b'p')
+            current_process.stdin.flush()
+            is_paused = not is_paused
+        except (BrokenPipeError, OSError):
+            current_error = "Player connection lost"
+            stop_player()
+    return redirect(url_for('index'))
+
 
 @app.route('/stop', methods=['POST'])
 def stop():
-    global current_process, current_url
-    if current_process:
-        current_process.stdin.write(b'q')
-        current_process.stdin.flush()
-        current_process.terminate()
-        current_process = None
-        current_url = None
-    return "", 204
+    stop_player()
+    return redirect(url_for('index'))
 
-@app.route('/metadata', methods=['GET'])
-def metadata():
-    if current_url:
-        metadata = fetch_metadata(current_url)
-        return jsonify(metadata)
-    return jsonify({"error": "No stream is currently playing"})
 
-@app.route('/stations', methods=['GET'])
-def stations():
-    conn = sqlite3.connect('radio_stations.db')
-    c = conn.cursor()
-    c.execute("SELECT id, url, station_name FROM stations")
-    stations = c.fetchall()
-    conn.close()
-    return jsonify(stations)
-
-@app.route('/delete_station/<int:station_id>', methods=['DELETE'])
+@app.route('/delete_station/<int:station_id>', methods=['POST'])
 def delete_station(station_id):
     conn = sqlite3.connect('radio_stations.db')
     c = conn.cursor()
     c.execute("DELETE FROM stations WHERE id = ?", (station_id,))
     conn.commit()
     conn.close()
-    return "", 204
+    return redirect(url_for('index'))
 
 if __name__ == '__main__':
     init_db()

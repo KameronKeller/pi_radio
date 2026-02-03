@@ -1,0 +1,17 @@
+FROM python:3.14-slim
+
+WORKDIR /workspace
+
+# Install curl and other dependencies needed for cursor-agent installation
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install cursor-agent
+RUN curl https://cursor.com/install -fsSL | bash
+
+# Add ~/.local/bin to PATH
+RUN echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc 
+
+# Default command
+CMD ["bash"]

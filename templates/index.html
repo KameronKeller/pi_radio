@@ -3,45 +3,274 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>Pi Radio Remote</title>
+    <title>Pi Radio</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/water.css@2/out/dark.css">
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
+    <!-- No JavaScript needed - pure SSR -->
+    <style>
+        body {
+            max-width: 600px;
+            padding: 1rem;
+        }
+        
+        h1 {
+            margin-bottom: 0.5rem;
+        }
+        
+        /* Status indicator */
+        .status {
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            margin-bottom: 1.5rem;
+            font-weight: 500;
+        }
+        
+        .status.playing {
+            background: #1a3d1a;
+            border-left: 4px solid #4ade80;
+        }
+        
+        .status.paused {
+            background: #3d3d1a;
+            border-left: 4px solid #facc15;
+        }
+        
+        .status.stopped {
+            background: #2a2a2a;
+            border-left: 4px solid #6b7280;
+        }
+        
+        .status.error {
+            background: #3d1a1a;
+            border-left: 4px solid #f87171;
+        }
+        
+        .status .label {
+            font-size: 0.8rem;
+            opacity: 0.7;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        
+        .status .value {
+            font-size: 1.1rem;
+            margin-top: 0.25rem;
+        }
+        
+        /* Controls section */
+        .controls {
+            margin-bottom: 2rem;
+        }
+        
+        .play-form {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+        
+        .play-form input[type="text"] {
+            flex: 1;
+            margin: 0;
+        }
+        
+        .play-form button {
+            margin: 0;
+            white-space: nowrap;
+        }
+        
+        .control-buttons {
+            display: flex;
+            gap: 0.5rem;
+        }
+        
+        .control-buttons button {
+            flex: 1;
+            margin: 0;
+        }
+        
+        button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        
+        /* Stations list */
+        .stations-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.75rem;
+        }
+        
+        .stations-header h2 {
+            margin: 0;
+            font-size: 1.1rem;
+        }
+        
+        .station-count {
+            font-size: 0.85rem;
+            opacity: 0.6;
+        }
+        
+        .stations-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+        
+        .station-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.6rem 0;
+            border-bottom: 1px solid #333;
+        }
+        
+        .station-item:last-child {
+            border-bottom: none;
+        }
+        
+        .station-item.current {
+            background: #1a3d1a;
+            margin: 0 -0.5rem;
+            padding-left: 0.5rem;
+            padding-right: 0.5rem;
+            border-radius: 4px;
+            border-bottom-color: transparent;
+        }
+        
+        .station-info {
+            flex: 1;
+            min-width: 0;
+        }
+        
+        .station-name {
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .station-url {
+            font-size: 0.75rem;
+            opacity: 0.5;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .station-actions {
+            display: flex;
+            gap: 0.25rem;
+            flex-shrink: 0;
+        }
+        
+        .station-actions button {
+            padding: 0.3rem 0.6rem;
+            margin: 0;
+            font-size: 0.85rem;
+        }
+        
+        .btn-delete {
+            background: transparent;
+            border: 1px solid #555;
+            color: #999;
+        }
+        
+        .btn-delete:hover {
+            background: #3d1a1a;
+            border-color: #f87171;
+            color: #f87171;
+        }
+        
+        .empty-state {
+            text-align: center;
+            padding: 2rem;
+            opacity: 0.5;
+        }
+    </style>
 </head>
 
 <body>
-    <h1>Pi Radio Remote</h1>
-    <iframe name="hidden_iframe" style="display:none;"></iframe>
-    <form id="play-form">
-        <label for="url">Stream URL:</label>
-        <input type="text" id="url" name="url" required>
-        <button type="submit">Play</button>
-    </form>
-    <form action="/pause" method="post" target="hidden_iframe">
-        <button type="submit">Pause/Resume</button>
-    </form>
-    <form action="/stop" method="post" target="hidden_iframe">
-        <button type="submit">Stop</button>
-    </form>
-
-    <h2>Now Playing:</h2>
-    <p id="station-name">Station: Unknown</p>
-    <p id="genre">Genre: Unknown</p>
-    <p id="track-title">Track: Unknown</p>
-    <p id="station-url">URL: Unknown</p>
-
-    <h2>Saved Stations</h2>
-    <table id="station-table">
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>Address</th>
-            </tr>
-        </thead>
-        <tbody>
-            <!-- Rows will be populated by JavaScript -->
-        </tbody>
-    </table>
+    <h1>Pi Radio</h1>
+    
+    <!-- Status indicator -->
+    {% if error %}
+    <div class="status error">
+        <div class="label">Error</div>
+        <div class="value">{{ error }}</div>
+    </div>
+    {% elif is_playing and is_paused %}
+    <div class="status paused">
+        <div class="label">Paused</div>
+        <div class="value">{{ station_name or 'Unknown station' }}</div>
+    </div>
+    {% elif is_playing %}
+    <div class="status playing">
+        <div class="label">Now Playing</div>
+        <div class="value">{{ station_name or 'Unknown station' }}</div>
+    </div>
+    {% else %}
+    <div class="status stopped">
+        <div class="label">Status</div>
+        <div class="value">Stopped</div>
+    </div>
+    {% endif %}
+    
+    <!-- Controls -->
+    <div class="controls">
+        <form class="play-form" action="/play" method="post">
+            <input type="text" name="url" placeholder="Stream URL" value="{{ current_url or '' }}" required>
+            <button type="submit">Play</button>
+        </form>
+        
+        <div class="control-buttons">
+            <form action="/pause" method="post" style="flex:1; margin:0;">
+                <button type="submit" style="width:100%;" {% if not is_playing %}disabled{% endif %}>
+                    {% if is_paused %}Resume{% else %}Pause{% endif %}
+                </button>
+            </form>
+            <form action="/stop" method="post" style="flex:1; margin:0;">
+                <button type="submit" style="width:100%;" {% if not is_playing %}disabled{% endif %}>
+                    Stop
+                </button>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Saved Stations -->
+    <div class="stations-header">
+        <h2>Saved Stations</h2>
+        <span class="station-count">{{ stations|length }} station{% if stations|length != 1 %}s{% endif %}</span>
+    </div>
+    
+    {% if stations %}
+    <ul class="stations-list">
+        {% for station in stations %}
+        {% set station_id = station[0] %}
+        {% set station_url = station[1] %}
+        {% set station_name = station[2] %}
+        <li class="station-item {% if current_url == station_url and is_playing %}current{% endif %}">
+            <div class="station-info">
+                <div class="station-name">{{ station_name or 'Unknown' }}</div>
+                <div class="station-url">{{ station_url }}</div>
+            </div>
+            <div class="station-actions">
+                <form action="/play" method="post" style="margin:0;">
+                    <input type="hidden" name="url" value="{{ station_url }}">
+                    <button type="submit">Play</button>
+                </form>
+                <form action="/delete_station/{{ station_id }}" method="post" style="margin:0;" onsubmit="return confirm('Delete this station?');">
+                    <button type="submit" class="btn-delete">Delete</button>
+                </form>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty-state">
+        <p>No saved stations yet.<br>Play a stream URL to save it.</p>
+    </div>
+    {% endif %}
 </body>
 
 </html>
