@@ -54,3 +54,6 @@ Here are the steps:
    ```
 
 This will ensure that your Flask app runs as a service and continues running even if your SSH session closes.
+
+To add AirPlay and coordinate its use of the headphone output with this service,
+continue with [AIRPLAY_SETUP.md](AIRPLAY_SETUP.md).

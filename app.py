@@ -103,16 +103,26 @@ def save_station(url, station_name):
 def stop_player():
     """Stop the current player process. Internal function, doesn't redirect."""
     global current_process, current_url, current_station_name, is_paused
-    if current_process:
+    process = current_process
+    if process:
         try:
-            current_process.stdin.write(b'q')
-            current_process.stdin.flush()
-        except (BrokenPipeError, OSError):
+            process.stdin.write(b'q')
+            process.stdin.flush()
+        except (AttributeError, BrokenPipeError, OSError):
             pass  # Process already dead
         try:
-            current_process.terminate()
+            process.terminate()
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # Do not leave ALSA occupied if the player ignores termination.
+            try:
+                process.kill()
+                process.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         except OSError:
             pass
+    if current_process is process:
         current_process = None
         current_url = None
         current_station_name = None
@@ -191,6 +201,13 @@ def stop():
     return redirect(url_for('index'))
 
 
+@app.route('/api/player/stop', methods=['POST'])
+def stop_player_api():
+    """Stop radio playback for local integrations such as Shairport Sync."""
+    stop_player()
+    return '', 204
+
+
 @app.route('/delete_station/<int:station_id>', methods=['POST'])
 def delete_station(station_id):
     conn = sqlite3.connect('radio_stations.db')
@@ -202,4 +219,4 @@ def delete_station(station_id):
 
 if __name__ == '__main__':
     init_db()
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=5001)
